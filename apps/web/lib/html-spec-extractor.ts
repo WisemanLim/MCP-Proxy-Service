@@ -1,4 +1,4 @@
-import { loadSpecFromString, type OpenAPISpec } from "@mcp-proxy/converter";
+import { loadSpecFromString, safeFetch, type OpenAPISpec } from "@mcp-proxy/converter";
 
 const TIMEOUT = 5_000;
 
@@ -50,7 +50,7 @@ export async function extractSpecFromHtml(html: string, sourceUrl: string): Prom
 
 async function tryFetchSpec(url: string): Promise<OpenAPISpec | null> {
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT) });
+    const r = await safeFetch(url, { signal: AbortSignal.timeout(TIMEOUT) });
     if (!r.ok) return null;
     const text = await r.text();
     if (text.trimStart().startsWith("<")) return null;

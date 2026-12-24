@@ -1,12 +1,12 @@
 import "server-only";
 import type { DatabaseSync } from "node:sqlite";
-import { loadSpecFromString, loadSpecInline, convert, type OpenAPISpec } from "@mcp-proxy/converter";
+import { assertSafeUrl, BlockedUrlError, loadSpecFromString, loadSpecInline, convert, safeFetch, type OpenAPISpec } from "@mcp-proxy/converter";
 import { extractSpecFromHtml } from "../html-spec-extractor";
 import { parseManifest } from "@mcp-proxy/manifest";
 import type { JwtClaims } from "./auth-server";
 import { AuthError } from "./auth-server";
 import { AuthConfig } from "./config";
-import { startProxy, stopProxy, allocateProxyPort, killAllProxies, isPortFree, PORT_MIN, PORT_MAX } from "./proxy-runtime";
+import { startProxy, stopProxy, allocateProxyPort, killAllProxies, isPortFree, PORT_MIN, PORT_MAX, type ProxyStatus } from "./proxy-runtime";
 import { setApiDocProxyPort, findDocIdByProxyPort } from "./db";
 import {
   type ApiDocRow,
@@ -70,6 +70,23 @@ export function listDocsFor(db: DatabaseSync, actor: JwtClaims): ApiDocRow[] {
   return listApiDocsByOwner(db, actor.sub);
 }
 
+/** 소유자 또는 검토자(같은 조직 ADMIN/SUPERVISOR)에게만 문서 반환. */
+export function getVisibleDoc(db: DatabaseSync, actor: JwtClaims, id: string): ApiDocRow {
+  const doc = findApiDocById(db, id);
+  if (!doc) throw new AuthError("not_found", 404);
+  if (doc.owner_id !== actor.sub && !canReview(actor, doc)) throw new AuthError("forbidden", 403);
+  return doc;
+}
+
+/** 사용자 입력 URL 사전 검증 (실제 호출 시 safeFetch 가 재검증). */
+async function validateUrls(...urls: Array<string | null | undefined>): Promise<void> {
+  for (const u of urls) {
+    if (!u) continue;
+    try { await assertSafeUrl(u); }
+    catch (e) { throw e instanceof BlockedUrlError ? new AuthError(e.message, 400) : e; }
+  }
+}
+
 /**
  * 문서 생성 — 2가지 모드 (PRD A1).
  * - url: 스키마 링크(openapi.json / v3/api-docs)
@@ -85,6 +102,7 @@ export async function createDoc(
   if (input.sourceType === "url" && !input.sourceRef) throw new AuthError("url_required", 400);
   if (input.sourceType === "inline" && !input.specInline) throw new AuthError("spec_required", 400);
   if (input.sourceType === "endpoints" && !input.baseUrl) throw new AuthError("base_url_required", 400);
+  await validateUrls(input.sourceRef, input.baseUrl);
   if (input.proxyPort != null) await validateProxyPort(db, input.proxyPort);
   return insertApiDoc(db, {
     ownerId: actor.sub,
@@ -104,7 +122,7 @@ export async function probeUpstream(baseUrl: string | null): Promise<{ reachable
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 3000);
   try {
-    const res = await fetch(baseUrl, { method: "GET", signal: ctrl.signal });
+    const res = await safeFetch(baseUrl, { method: "GET", signal: ctrl.signal });
     return { reachable: true, status: res.status };
   } catch (e) {
     return { reachable: false, error: (e as Error).name === "AbortError" ? "timeout (3s)" : (e as Error).message };
@@ -177,6 +195,7 @@ export async function editDoc(db: DatabaseSync, actor: JwtClaims, id: string, pa
   const doc = findApiDocById(db, id);
   if (!doc) throw new AuthError("not_found", 404);
   ownerOnly(actor, doc);
+  await validateUrls(patch.sourceRef, patch.baseUrl);
   if (patch.proxyPort != null && patch.proxyPort !== doc.proxy_port) await validateProxyPort(db, patch.proxyPort, id);
   updateApiDoc(db, id, patch); // status → pending 재설정
   stopProxy(id); // 변경되면 재승인 필요 → 기존 프록시 중지
@@ -216,7 +235,7 @@ async function loadSpec(db: DatabaseSync, doc: ApiDocRow): Promise<OpenAPISpec> 
   }
   if (doc.source_type === "inline" && doc.spec_inline) return loadSpecInline(JSON.parse(doc.spec_inline));
   if (doc.source_type === "url" && doc.source_ref) {
-    const res = await fetch(doc.source_ref);
+    const res = await safeFetch(doc.source_ref);
     if (!res.ok) throw new AuthError(`upstream_fetch_failed_${res.status}`, 502);
     const text = await res.text();
     if (text.trimStart().startsWith("<")) {
@@ -326,11 +345,13 @@ export async function docProxyStatus(db: DatabaseSync, actor: JwtClaims, id: str
     try { await ensureProxyRunning(db, doc); st = proxyStatus(id, findApiDocById(db, id)!.proxy_port); }
     catch (e) { return { ...st, error: (e as Error).message }; }
   }
-  // Return the external proxied URL (works in Docker — no dynamic port exposure needed).
-  const externalUrl = st.port
-    ? `${AuthConfig.appBaseUrl.replace(/\/$/, "")}/api/apidocs/${id}/mcp`
-    : null;
-  return { ...st, url: externalUrl };
+  return withExternalUrl(st, doc);
+}
+
+/** 외부 접속 URL = 웹의 인증 프록시 경로 (런타임 포트는 루프백 전용). */
+function withExternalUrl(st: ProxyStatus, doc: ApiDocRow) {
+  const url = st.port ? `${AuthConfig.appBaseUrl.replace(/\/$/, "")}/api/apidocs/${doc.id}/mcp` : null;
+  return { ...st, url, hasKey: !!doc.mcp_key_hash };
 }
 
 /** 프록시 강제 재시작 — 현재 코드/dist로 stopProxy + 재spawn (옛 바이너리·env 드리프트 복구). */
@@ -342,7 +363,7 @@ export async function restartDocProxy(db: DatabaseSync, actor: JwtClaims, id: st
   stopProxy(id);
   await ensureProxyRunning(db, doc);
   const { proxyStatus } = await import("./proxy-runtime");
-  return proxyStatus(id, findApiDocById(db, id)!.proxy_port);
+  return withExternalUrl(proxyStatus(id, findApiDocById(db, id)!.proxy_port), doc);
 }
 
 /** 부팅 시 승인된 문서의 프록시 재기동 (멱등 — 저장 포트 재사용, 없으면 할당). */

@@ -41,7 +41,8 @@ Stack: node-next-nest (pnpm monorepo) + Python (uv). Standard details: [`AGENTS.
 make install   # pnpm install + uv sync
 make dev       # full dev (parallel)
 make seed      # apply apps/web/seed/*.json (accounts·docs·usage) to DB (idempotent)
-make up        # docker compose (postgres + redis + services)
+make up        # docker compose (postgres + redis, 127.0.0.1 only)
+make up-all    # full docker. Web on 127.0.0.1:3000 (expose: WEB_BIND=0.0.0.0); register host APIs as host.docker.internal
 ```
 
 ### Run the proxy runtime
@@ -54,6 +55,8 @@ TRANSPORT=stdio SPEC_PATH=spec.json MANIFEST_PATH=manifest.json node apps/api/di
 TRANSPORT=http PORT=8080 SPEC_PATH=spec.json MANIFEST_PATH=manifest.json node apps/api/dist/main.js
 curl localhost:8080/health
 ```
+
+HTTP mode binds to `127.0.0.1` by default. To expose it, set both `MCP_HOST=0.0.0.0` and `MCP_SHARED_SECRET` (it refuses to start otherwise); clients send `Authorization: Bearer <MCP_SHARED_SECRET>`.
 
 ### Manifest example
 
@@ -86,7 +89,10 @@ SUPERVISOR is auto-created once on first boot from `.env`. Built on: bcrypt · o
 - ② **Per-endpoint**: add individual REST endpoints (method+path) one by one (Swagger-style) → OpenAPI spec auto-synthesized. `{param}` in the path becomes a path parameter automatically.
 - Common: USER **creates·edits·deletes** (any change → `pending`) → ADMIN/SUPERVISOR **reviews the request** (URL fetch/synthesis + conversion preview) → **approve** if normal / **reject** with reason. ADMIN = same org, SUPERVISOR = all.
 - **Auto-launch proxy on approval**: on approve → **auto-assign a free port ≥20000** (excludes duplicates and OS-in-use ports, persisted in DB) → write spec.json·manifest.json then **auto-spawn** `apps/api/dist/main.js` with `TRANSPORT=http`. Auto-stopped on reject/edit/delete; **reconciled** (restarted, reusing the stored port) for approved docs on web boot. Status at `GET /api/apidocs/:id/proxy`. → no manual run needed for "Server disconnected".
-- **Post-approval MCP guide**: "Guide" in the doc list → **dynamically generated** from the registered baseUrl·port + **live proxy status** (running ✓). Copy manifest.json · mcp.json(stdio) · HTTP run/config + download the spec. Clients connect to the proxy port. Claude Desktop doesn't accept `{url}` → **`mcp-remote` bridge** (stdio command) form; Cursor and other HTTP-native clients get the `{url}` form — both provided.
+- **Login protection**: 429 after 10 failures per account in 15 min (in-process). Suspension/role changes apply to already issued tokens immediately.
+- **MCP access auth**: `/api/apidocs/:id/mcp` requires a **per-document MCP API key** — `Authorization: Bearer <key>` or `x-api-key`. Issue it from the guide dialog or `POST /api/apidocs/:id/mcp-key` (owner/reviewer, `mcpctl mcp-key <id>`); it is shown once, and reissuing revokes the previous key. The login token of the owner/reviewer is also accepted.
+- **Upstream URL limits**: `http(s)` only; link-local and cloud metadata addresses (169.254.0.0/16 etc.) are blocked. Private ranges and localhost stay allowed because converting internal/local APIs is the main use case.
+- **Post-approval MCP guide**: "Guide" in the doc list → **dynamically generated** from the registered baseUrl·port + **live proxy status** (running ✓). Copy manifest.json · mcp.json(stdio) · HTTP run/config + download the spec. Clients connect to the web route `/api/apidocs/:id/mcp` (runtime ports are loopback-only). Claude Desktop doesn't accept `{url}` → **`mcp-remote` bridge** (stdio command) form; Cursor and other HTTP-native clients get the `{url}` form — both provided.
 
 **Endpoints**: `/api/auth/{register,login,me,totp/qr,totp/enable}` · `/api/orgs/{check,search}` ·
 `/api/users`(list)·`/api/users/:id/{approve,reject}`·`PATCH /api/users/:id`(SUPERVISOR role·status / ADMIN org-USER status) ·
@@ -109,7 +115,7 @@ SUPERVISOR is auto-created once on first boot from `.env`. Built on: bcrypt · o
 **Pages**: `/login` `/register`(role·org) · `/(app)/{dashboard,apidocs,approvals,users,settings}`
 (`apidocs` = 2-mode register/edit; `approvals` = user+doc review with preview modal)
 
-**Dev test accounts & demo data** — data lives in [`apps/web/seed/`](./apps/web/seed) JSON (`accounts`·`apidocs`·`usage`), not code. Auto-seeded on first boot when `SEED_TEST_ACCOUNTS=true`, or run `make seed` manually (idempotent). Rule: abbrev+1234.
+**Dev test accounts & demo data** — data lives in [`apps/web/seed/`](./apps/web/seed) JSON (`accounts`·`apidocs`·`usage`), not code. Auto-seeded on first boot when `SEED_TEST_ACCOUNTS=true`, or run `make seed` manually (idempotent). Auto-seeding is always off in production (`next start`). Rule: abbrev+1234.
 `supervisor@example.com/supervisor1234`(SUPERVISOR, via `.env`) · `ad@x.com/ad1234`(ADMIN, demo-org) · `us@x.com/us1234`(USER, demo-org). All active. Includes approved demo doc `demo-bookcollection` + 60 chart usage rows. Edit the JSON then `make seed` to change accounts/docs/distribution.
 
 **Sample APIs for conversion**: [`api-samples/`](./api-samples) — FastAPI(`:8000/openapi.json`)·Spring Boot(`:8080/v3/api-docs`) CRUD. Feed into "schema link" mode to verify conversion.
@@ -121,9 +127,10 @@ Root `.env.{local,dev,staging,prod}` (proxy·infra) + `apps/web/.env.local` (web
 | Key | Purpose | local/dev | staging | prod |
 |-----|---------|-----------|---------|------|
 | `TRANSPORT`·`PORT` | MCP transport·port | stdio·http / 8080 | http | http |
+| `MCP_HOST`·`MCP_SHARED_SECRET` | bind address and access secret when running the HTTP runtime directly | 127.0.0.1 / none | (required if exposed) | (required if exposed) |
 | `DATABASE_URL` | proxy metadata DB | sqlite | postgresql | (injected) |
 | `SUPERVISOR_EMAIL`·`SUPERVISOR_PASSWORD` | **default-admin bootstrap** (created once on first boot when both set) | demo values | `__INJECT__` | (injected) |
-| `JWT_SECRET`·`JWT_EXPIRES_IN` | JWT signing·expiry | dev values | `__INJECT__` | (injected) |
+| `JWT_SECRET`·`JWT_EXPIRES_IN` | JWT signing·expiry (production refuses to start if missing or a placeholder; dev uses a temporary key) | (optional) | `__INJECT__` | (injected) |
 | `BCRYPT_ROUNDS` | hash rounds | 10 | 12 | (injected) |
 | `TOTP_ISSUER` | authenticator label | MCP-Proxy | MCP-Proxy | (injected) |
 | `SQLITE_PATH` | user DB path | `./var/app.db` | `./var/app.db` | (injected) |

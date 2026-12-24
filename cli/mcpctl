@@ -152,6 +152,11 @@ cmd_approve() {
     | jq -r '"승인 OK: id=\(.id) name=\(.name) status=\(.status) tools=\(.toolsCount) port=\(.proxyPort // "-")"'
 }
 
+cmd_mcp_key() {
+  load_session; local id="${1:-}"; [ -n "$id" ] || die "mcp-key <id>"
+  api POST "/api/apidocs/$id/mcp-key" | jq -r .key
+}
+
 cmd_reject() {
   load_session; local id="" reason=""
   id="${1:-}"; shift || true
@@ -180,6 +185,7 @@ mcpctl — MCP Proxy Service CLI (curl + jq)
   pending                                                    승인 대기 문서만
   preview <id>                                               변환 미리보기 (ADMIN/SUPERVISOR)
   approve <id>                                               해당 문서 승인 (ADMIN/SUPERVISOR)
+  mcp-key <id>                                               MCP API 키 발급/재발급 (이전 키 무효)
   reject  <id> -r <reason>                                   반려
 
 예시:  mcpctl -P user login -e us@x.com -p us1234
@@ -209,6 +215,7 @@ case "$CMD" in
   pending)  cmd_pending "$@";;
   preview)  cmd_preview "$@";;
   approve)  cmd_approve "$@";;
+  mcp-key)  cmd_mcp_key "$@";;
   reject)   cmd_reject "$@";;
   ""|-h|--help|help) usage;;
   *) die "알 수 없는 명령: $CMD (mcpctl --help)";;

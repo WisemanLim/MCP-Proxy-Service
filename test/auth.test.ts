@@ -433,10 +433,10 @@ describe("멤버 초대", () => {
   });
   it("TC-IV4 링크 초대 — 허용 도메인 검증 + 다회 사용", async () => {
     const { admin } = await activeSet();
-    const { invite } = createInvite(db, claims(admin), { mode: "link", role: "USER", allowedDomain: "edentns.com" });
+    const { invite } = createInvite(db, claims(admin), { mode: "link", role: "USER", allowedDomain: "example.com" });
     await expect(acceptInvite(db, invite.token, { email: "bad@other.com", password: "password123" })).rejects.toMatchObject({ message: "email_domain_not_allowed" });
-    expect((await acceptInvite(db, invite.token, { email: "ok@edentns.com", password: "password123" })).user.email).toBe("ok@edentns.com");
-    expect((await acceptInvite(db, invite.token, { email: "ok2@edentns.com", password: "password123" })).user.email).toBe("ok2@edentns.com");
+    expect((await acceptInvite(db, invite.token, { email: "ok@example.com", password: "password123" })).user.email).toBe("ok@example.com");
+    expect((await acceptInvite(db, invite.token, { email: "ok2@example.com", password: "password123" })).user.email).toBe("ok2@example.com");
   });
   it("TC-IV5 만료 초대 거부", async () => {
     const { admin } = await activeSet();

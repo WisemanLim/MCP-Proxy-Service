@@ -1,6 +1,7 @@
 import "server-only";
-import { spawn, execSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { createServer } from "node:net";
 import type { DatabaseSync } from "node:sqlite";
@@ -23,7 +24,7 @@ export function slugFor(name: string): string {
   return name.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "api";
 }
 
-type Proc = { proc: ChildProcess; port: number; baseUrl: string; startedAt: number };
+type Proc = { proc: ChildProcess; port: number; secret: string; baseUrl: string; startedAt: number };
 // HMR/리로드에도 살아남도록 globalThis 에 보관
 const g = globalThis as unknown as { __mcpProxies?: Map<string, Proc> };
 const procs: Map<string, Proc> = (g.__mcpProxies ??= new Map());
@@ -93,17 +94,45 @@ export function proxyStatus(docId: string, assignedPort: number | null): ProxySt
   return { running: false, port, url };
 }
 
+/** 실행 중인 런타임의 공유 비밀 — mcp 라우트가 내부 접속에 사용. */
+export function proxySecret(docId: string): string | null {
+  return procs.get(docId)?.secret ?? null;
+}
+
+/** 자식 프로세스에 넘길 환경 변수. JWT·SMTP·SUPERVISOR 등 플랫폼 비밀은 제외. */
+const CHILD_ENV_ALLOW = [
+  "PATH", "HOME", "NODE_ENV", "TZ", "LANG", "LC_ALL", "TMPDIR", "SystemRoot",
+  "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+  "USAGE_REGION", "USAGE_CALLER",
+];
+export function proxyChildEnv(
+  extra: Record<string, string>,
+  source: Record<string, string | undefined> = process.env,
+): NodeJS.ProcessEnv {
+  const env: Record<string, string> = {};
+  for (const k of CHILD_ENV_ALLOW) { const v = source[k]; if (v !== undefined) env[k] = v; }
+  return { ...env, ...extra } as NodeJS.ProcessEnv;
+}
+
 export function stopProxy(docId: string): void {
   const p = procs.get(docId);
   if (p) { try { p.proc.kill("SIGTERM"); } catch { /* noop */ } procs.delete(docId); }
 }
 
-/** 해당 포트를 점유한 프로세스 강제 종료 — 이전 웹 인스턴스의 고아 프록시(옛 dist) 정리. 포트는 숫자라 안전. */
-function freePort(port: number): void {
-  try { execSync(`lsof -ti tcp:${port} | xargs kill -9`, { stdio: "ignore", shell: "/bin/sh" }); } catch { /* 점유 없음 */ }
+/**
+ * 이전 웹 인스턴스가 남긴 고아 프록시 종료 — 이 문서용으로 기록해 둔 PID 만 대상.
+ * PID 재사용에 대비해 명령행이 우리 런타임(main.js)인지 확인한 뒤 종료한다.
+ */
+function killOrphan(pidPath: string, main: string): void {
+  try {
+    const pid = Number(readFileSync(pidPath, "utf8"));
+    if (!Number.isInteger(pid) || pid <= 1) return;
+    const cmd = execFileSync("ps", ["-ww", "-p", String(pid), "-o", "args="], { encoding: "utf8" });
+    if (cmd.includes(main)) process.kill(pid, "SIGKILL");
+  } catch { /* 기록 없음·이미 종료 */ }
 }
 
-/** 추적 중인 프록시 전부 종료 + 맵 초기화 (reconcile 직전). 포트 점유 고아는 startProxy의 freePort가 처리. */
+/** 추적 중인 프록시 전부 종료 + 맵 초기화 (reconcile 직전). 고아 프로세스는 startProxy의 killOrphan이 처리. */
 export function killAllProxies(): void {
   for (const [, p] of procs) { try { p.proc.kill("SIGTERM"); } catch { /* noop */ } }
   procs.clear();
@@ -124,9 +153,10 @@ export function startProxy(opts: {
   if (!main) return { running: false, port, url, error: "apps/api 미빌드 — `pnpm --filter @mcp-proxy/api build` 후 자동 기동" };
 
   stopProxy(docId); // 추적 중인 동일 docId 프록시 종료
-  freePort(port);   // 포트 점유 고아 프로세스(이전 인스턴스·옛 dist) 정리 후 바인드
-
   const dir = runtimeDir(docId);
+  const pidPath = resolve(dir, "proxy.pid");
+  killOrphan(pidPath, main); // 이전 인스턴스의 고아 프로세스 정리 후 바인드
+
   const specPath = resolve(dir, "spec.json");
   const manifestPath = resolve(dir, "manifest.json");
   writeFileSync(specPath, JSON.stringify(opts.spec, null, 2));
@@ -138,21 +168,23 @@ export function startProxy(opts: {
   // 사용내역 보고 → 플랫폼 ingest 엔드포인트(docId별). 토큰은 공유 USAGE_TOKEN.
   const usageUrl = `${AuthConfig.appBaseUrl.replace(/\/$/, "")}/api/apidocs/${docId}/usage`;
   const spawnArgs = opts.extraArgs?.length ? [main, ...opts.extraArgs] : [main];
+  const secret = randomBytes(32).toString("base64url"); // 기동마다 새로 생성
   const proc = spawn(process.execPath, spawnArgs, {
-    env: {
-      ...process.env,
+    env: proxyChildEnv({
       TRANSPORT: "http", PORT: String(port), SPEC_PATH: specPath, MANIFEST_PATH: manifestPath,
+      MCP_HOST: "127.0.0.1", MCP_SHARED_SECRET: secret,
       USAGE_REPORT_URL: usageUrl, USAGE_TOKEN: AuthConfig.usageToken,
-    },
+    }),
     stdio: ["ignore", "ignore", "pipe"],
     detached: false,
   });
+  if (proc.pid) writeFileSync(pidPath, String(proc.pid));
   proc.stderr?.on("data", (d: Buffer) => console.error(`[proxy:${docId}] ${d.toString().trim()}`));
   proc.on("exit", (code) => {
     const cur = procs.get(docId);
     if (cur && cur.proc === proc) procs.delete(docId);
     if (code) console.warn(`[proxy] ${docId} exited code=${code} (port ${port})`);
   });
-  procs.set(docId, { proc, port, baseUrl, startedAt: Date.now() });
+  procs.set(docId, { proc, port, secret, baseUrl, startedAt: Date.now() });
   return { running: true, port, url, startedAt: Date.now() };
 }

@@ -6,6 +6,9 @@ import { ProxyRuntime } from "@mcp-proxy/core";
 import { buildMcpServer } from "../apps/api/src/server.js";
 import { baseManifest, petstoreSpec } from "./fixtures/petstore.js";
 
+// safeFetch 의 주소 검사가 실제 DNS 를 조회하지 않도록 고정 (fetch 는 각 테스트가 대체)
+vi.mock("node:dns/promises", () => ({ lookup: async () => [{ address: "93.184.216.34", family: 4 }] }));
+
 const manifest = parseManifest(baseManifest);
 
 async function connect(runtime: ProxyRuntime): Promise<Client> {

@@ -2,6 +2,9 @@
   "name": "@mcp-proxy/web",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
   "description": "변환 플랫폼 UI — 문서 업로드 → preview → config snippet (PRD M4)",
   "scripts": {
     "dev": "next dev -p 3000",
@@ -12,7 +15,7 @@
     "seed": "tsx --tsconfig scripts/tsconfig.json scripts/seed.ts"
   },
   "dependencies": {
-    "next": "^15.0.0",
+    "next": "^15.5.31",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "bcryptjs": "^2.4.3",
@@ -29,7 +32,7 @@
     "lucide-react": "^0.454.0"
   },
   "devDependencies": {
-    "@types/node": "20.17.6",
+    "@types/node": "22.13.17",
     "@types/react": "^18.3.0",
     "tailwindcss": "^3.4.14",
     "typescript": "^5.6.0",
@@ -37,7 +40,7 @@
     "@types/bcryptjs": "^2.4.6",
     "@types/qrcode": "^1.5.5",
     "@types/nodemailer": "^6.4.16",
-    "postcss": "^8.4.47",
+    "postcss": "^8.5.35",
     "autoprefixer": "^10.4.20"
   }
 }

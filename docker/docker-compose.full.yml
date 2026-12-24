@@ -10,7 +10,12 @@ services:
       dockerfile: apps/web/Dockerfile
     env_file:
       - .env.${ENV:-dev}
-    network_mode: host
+    # 기본은 이 호스트에서만 접속. 외부 공개는 TLS 리버스 프록시 권장(직접 노출 시 WEB_BIND=0.0.0.0).
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:3000:3000"
+    # 호스트에서 실행 중인 API 를 변환할 때는 localhost 대신 host.docker.internal 사용
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - webdata:/app/apps/web/var
     depends_on:
@@ -25,8 +30,8 @@ services:
       dockerfile: Dockerfile
     env_file:
       - .env.${ENV:-dev}
-    ports:
-      - "8001:8001"
+    expose:
+      - "8000"   # 무인증 내부 서비스 — 호스트에 publish 하지 않음
     depends_on:
       postgres:
         condition: service_healthy

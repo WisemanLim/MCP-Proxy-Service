@@ -50,6 +50,7 @@ export interface ApiDocRow {
   reason: string | null;
   tools_count: number | null;
   proxy_port: number | null; // 승인 시 할당된 MCP 프록시 리슨 포트 (≥20000)
+  mcp_key_hash: string | null; // MCP API 키 SHA-256 (원문 미저장)
   created_at: string;
   updated_at: string;
 }
@@ -176,6 +177,7 @@ let _db: DatabaseSync | null = null;
 /** 멱등 마이그레이션 — 기존 DB에 신규 컬럼 추가(중복 시 무시). */
 function migrate(db: DatabaseSync): void {
   try { db.exec("ALTER TABLE api_docs ADD COLUMN proxy_port INTEGER"); } catch { /* 이미 존재 */ }
+  try { db.exec("ALTER TABLE api_docs ADD COLUMN mcp_key_hash TEXT"); } catch { /* 이미 존재 */ }
 }
 
 export function getDb(path: string = AuthConfig.sqlitePath): DatabaseSync {
@@ -296,6 +298,9 @@ export function updateApiDoc(
 }
 export function setApiDocProxyPort(db: DatabaseSync, id: string, port: number | null): void {
   db.prepare("UPDATE api_docs SET proxy_port=? WHERE id=?").run(port, id);
+}
+export function setApiDocMcpKeyHash(db: DatabaseSync, id: string, hash: string): void {
+  db.prepare("UPDATE api_docs SET mcp_key_hash=? WHERE id=?").run(hash, id);
 }
 export function listUsedProxyPorts(db: DatabaseSync): number[] {
   return (db.prepare("SELECT proxy_port FROM api_docs WHERE proxy_port IS NOT NULL").all() as Array<{ proxy_port: number }>).map((r) => r.proxy_port);

@@ -54,6 +54,14 @@ export async function verifyToken(token: string): Promise<JwtClaims> {
   };
 }
 
+/** DB 기준 현재 클레임. 삭제된 계정 401, 정지(disabled) 403. */
+export function currentClaims(db: DatabaseSync, userId: string): JwtClaims {
+  const u = findUserById(db, userId);
+  if (!u) throw new AuthError("invalid_token", 401);
+  if (u.status === "disabled") throw new AuthError("account_disabled", 403);
+  return { sub: u.id, email: u.email, role: u.role, status: u.status, orgId: u.org_id };
+}
+
 export interface PublicUser {
   id: string;
   email: string;

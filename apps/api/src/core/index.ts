@@ -1,5 +1,5 @@
 import { type Manifest, parseManifest, assertNoPlaintextSecret } from "@mcp-proxy/manifest";
-import { convert, type ConversionResult, type OpenAPISpec, type ToolDef } from "@mcp-proxy/converter";
+import { convert, safeFetch, type ConversionResult, type OpenAPISpec, type ToolDef } from "@mcp-proxy/converter";
 import { buildRequest, executeRequest, splitControlParams } from "./executor.js";
 import { normalizeResponse, type ControlParams, type NormalizeMeta } from "./normalizer.js";
 import { ProxyError } from "./errors.js";
@@ -47,7 +47,7 @@ export class ProxyRuntime {
   async callTool(
     toolName: string,
     input: Record<string, unknown> = {},
-    fetchImpl: typeof fetch = fetch,
+    fetchImpl: typeof fetch = safeFetch,
     env: Record<string, string | undefined> = process.env,
   ): Promise<{ data: unknown; meta: NormalizeMeta }> {
     const tool = this.toolIndex.get(toolName);

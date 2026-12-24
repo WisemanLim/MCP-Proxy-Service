@@ -63,6 +63,7 @@ list
 pending
 preview <id>
 approve <id>
+mcp-key <id>            # MCP API 키 발급/재발급
 reject  <id> -r <reason>
 ```
 
@@ -128,6 +129,7 @@ curl -s -X POST "$URL/api/apidocs/$ID/approve" -H "Authorization: Bearer $ATOK"
 | `pending` | `GET /api/apidocs` (status=pending 필터) |
 | `preview` | `GET /api/apidocs/:id/preview` |
 | `approve` | `POST /api/apidocs/:id/approve` |
+| `mcp-key` | `POST /api/apidocs/:id/mcp-key` |
 | `reject` | `POST /api/apidocs/:id/reject` |
 
 승인 시 변환 검증(tools 수 기록) + **20000+ 빈 포트 자동 할당** + 프록시 자동 기동.

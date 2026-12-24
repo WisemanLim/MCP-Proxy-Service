@@ -1,5 +1,6 @@
 export * from "./types.js";
 export * from "./load.js";
+export * from "./safe-fetch.js";
 export * from "./normalize.js";
 export * from "./metadata.js";
 export * from "./auth.js";

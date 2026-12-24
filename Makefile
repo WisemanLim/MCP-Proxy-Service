@@ -14,7 +14,7 @@ down-all: ; $(FULL) down
 install: ; pnpm install && cd python/extractor && uv sync
 
 # apps/api dist 선빌드 → 웹이 자동 기동하는 per-doc 프록시가 항상 최신 코드(reportUsage 등) 사용
-build-api: ; pnpm --filter @mcp-proxy/api build
+build-api: ; pnpm --filter "@mcp-proxy/api..." build
 
 # 시드: apps/web/seed/*.json(계정·문서·사용내역)을 DB에 멱등 적용 (cwd=apps/web → ./var/app.db)
 seed: ; pnpm --filter @mcp-proxy/web exec tsx --tsconfig scripts/tsconfig.json scripts/seed.ts

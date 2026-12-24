@@ -7,3 +7,7 @@
 **/.omc
 .git
 *.db
+# 비밀 — compose env_file 로 런타임 주입, 이미지에 포함 금지
+**/.env
+**/.env.*
+!**/.env.example

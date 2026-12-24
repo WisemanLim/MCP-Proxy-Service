@@ -1,8 +1,10 @@
 /** 서버 인증 런타임 설정. SUPERVISOR 부트스트랩은 .env로 초기화 (참고: DocuGuard Runtime). */
 import "server-only";
+import { resolveJwtSecret } from "./jwt-secret";
 
 export const AuthConfig = {
-  jwtSecret: process.env.JWT_SECRET ?? "change-me-in-prod",
+  // 지연 평가 — next build(키 없음)는 통과, 기동 시 검사는 instrumentation.ts
+  get jwtSecret() { return resolveJwtSecret(); },
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "12h",
   bcryptRounds: Number(process.env.BCRYPT_ROUNDS ?? 10),
   totpIssuer: process.env.TOTP_ISSUER ?? "MCP-Proxy",
@@ -11,7 +13,8 @@ export const AuthConfig = {
   supervisorEmail: process.env.SUPERVISOR_EMAIL ?? "",
   supervisorPassword: process.env.SUPERVISOR_PASSWORD ?? "",
   // dev 테스트 계정 시드 (ad@x.com/ad1234 ADMIN, us@x.com/us1234 USER)
-  seedTestAccounts: (process.env.SEED_TEST_ACCOUNTS ?? "").toLowerCase() === "true",
+  // 비밀번호가 공개된 계정이므로 production 에서는 항상 비활성
+  seedTestAccounts: process.env.NODE_ENV !== "production" && (process.env.SEED_TEST_ACCOUNTS ?? "").toLowerCase() === "true",
   // MCP 프록시 → 사용내역 보고용 공유 토큰 (헤드리스)
   usageToken: process.env.USAGE_TOKEN ?? "",
   // 앱 베이스 URL (초대 링크 생성)

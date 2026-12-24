@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import yaml from "js-yaml";
+import { safeFetch } from "./safe-fetch.js";
 import type { OpenAPISpec } from "./types.js";
 
 /** A1 입력: inline 객체 / JSON·YAML 문자열 / 파일 / URL 4종 (PRD §4.1). */
@@ -22,7 +23,7 @@ export function loadSpecFromFile(path: string): OpenAPISpec {
 
 export async function loadSpecFromUrl(
   url: string,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = safeFetch,
 ): Promise<OpenAPISpec> {
   const res = await fetchImpl(url);
   if (!res.ok) throw new Error(`spec fetch 실패: ${url} → ${res.status}`);

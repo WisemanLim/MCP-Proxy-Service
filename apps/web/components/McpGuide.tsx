@@ -9,6 +9,7 @@ export default function McpGuide({ doc, onClose }: { doc: ApiDoc; onClose: () =>
   const [err, setErr] = useState<string | null>(null);
   const [proxy, setProxy] = useState<ProxyStatus | null>(null);
   const [restarting, setRestarting] = useState(false);
+  const [mcpKey, setMcpKey] = useState<string | null>(null); // 발급 직후에만 보유
 
   // 승인 시 프록시 자동 기동 — 실제 실행 상태 폴링
   useEffect(() => {
@@ -25,13 +26,20 @@ export default function McpGuide({ doc, onClose }: { doc: ApiDoc; onClose: () =>
     finally { setRestarting(false); }
   }
 
+  async function issueKey() {
+    if (proxy?.hasKey && !window.confirm("재발급하면 기존 키를 쓰는 클라이언트는 즉시 접속이 끊깁니다. 계속할까요?")) return;
+    setErr(null);
+    try { setMcpKey((await api.issueMcpKey(doc.id)).key); } catch (e) { setErr((e as Error).message); }
+  }
+
   const slug = doc.name.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "api";
   const baseUrl = doc.baseUrl || "https://your-api.example.com";
 
   // 프록시 포트 = 승인 시 자동 할당된 포트(≥20000). 상태 API에서 동적으로 가져온다.
   const proxyPort = proxy?.port ?? null;
   const portTxt = proxyPort ?? "<승인 시 자동 할당>";
-  const proxyUrl = proxy?.url ?? `http://${typeof window !== "undefined" ? window.location.hostname : "localhost"}:${portTxt}/mcp`;
+  const proxyUrl = proxy?.url ?? `${typeof window !== "undefined" ? window.location.origin : "http://localhost:3000"}/api/apidocs/${doc.id}/mcp`;
+  const bearer = `Bearer ${mcpKey ?? "<MCP_API_KEY>"}`;
 
   const manifest = JSON.stringify(
     { name: slug, baseUrl, specUrl: undefined, fieldsPolicy: { defaultLimit: 20, truncateBytes: 2048, maxDepth: 4 } },
@@ -53,14 +61,15 @@ export default function McpGuide({ doc, onClose }: { doc: ApiDoc; onClose: () =>
     2,
   );
 
-  const httpRun = `TRANSPORT=http PORT=${portTxt} \\\n  SPEC_PATH=./openapi.json MANIFEST_PATH=./manifest.json \\\n  node apps/api/dist/main.js`;
+  const httpRun = `TRANSPORT=http PORT=8080 \\\n  SPEC_PATH=./openapi.json MANIFEST_PATH=./manifest.json \\\n  node apps/api/dist/main.js`;
 
   // Claude Desktop은 {url} 직접 미지원 → mcp-remote 브리지를 stdio command로 사용.
   const isHttp = proxyUrl.startsWith("http://");
-  const mcpRemoteArgs = isHttp ? ["mcp-remote", proxyUrl, "--allow-http"] : ["mcp-remote", proxyUrl];
-  const httpConfig = JSON.stringify({ mcpServers: { [slug]: { command: "npx", args: mcpRemoteArgs } } }, null, 2);
+  // 헤더 값의 공백이 일부 클라이언트에서 깨지므로 env 로 전달 (mcp-remote 권장 방식).
+  const mcpRemoteArgs = ["mcp-remote", proxyUrl, "--header", "Authorization:${MCP_AUTH}", ...(isHttp ? ["--allow-http"] : [])];
+  const httpConfig = JSON.stringify({ mcpServers: { [slug]: { command: "npx", args: mcpRemoteArgs, env: { MCP_AUTH: bearer } } } }, null, 2);
   // Cursor 등 HTTP 전송 지원 클라이언트용 (직접 url)
-  const httpConfigDirect = JSON.stringify({ mcpServers: { [slug]: { url: proxyUrl } } }, null, 2);
+  const httpConfigDirect = JSON.stringify({ mcpServers: { [slug]: { url: proxyUrl, headers: { Authorization: bearer } } } }, null, 2);
 
   async function copy(key: string, text: string) {
     try {
@@ -119,26 +128,39 @@ export default function McpGuide({ doc, onClose }: { doc: ApiDoc; onClose: () =>
 
         {proxy?.running ? (
           <div className="mt-3 flex items-start justify-between gap-2 rounded-md border border-chart-2/40 bg-chart-2/10 p-3 text-xs text-chart-2">
-            <span>✓ <b>프록시 자동 실행 중</b> — 포트 :{proxy.port} (<code>{proxy.url}</code>). 아래 ④ 설정을 MCP 클라이언트에 붙여넣으세요. <b>사용내역이 안 잡히면 코드 갱신 후 "프록시 재시작"</b>을 누르세요.</span>
+            <span>✓ <b>프록시 자동 실행 중</b> — 포트 :{proxy.port} (<code>{proxy.url}</code>). 아래에서 <b>MCP API 키</b>를 발급한 뒤 ④ 설정을 MCP 클라이언트에 붙여넣으세요. <b>사용내역이 안 잡히면 코드 갱신 후 "프록시 재시작"</b>을 누르세요.</span>
             <button className="shrink-0 rounded-md border border-chart-2/50 px-2 py-1" disabled={restarting} onClick={restartProxy}>{restarting ? "재시작 중…" : "프록시 재시작"}</button>
           </div>
         ) : (
           <div className="mt-3 flex items-start justify-between gap-2 rounded-md border border-chart-3/40 bg-chart-3/10 p-3 text-xs text-chart-3">
-            <span>⚠ <b>프록시 미실행</b>{proxy?.error ? ` — ${proxy.error}` : ""}. MCP 클라이언트는 <b>업스트림({baseUrl.replace(/^https?:\/\//, "")})이 아니라 프록시 포트 :{portTxt}</b>(<code>{proxyUrl}</code>)로 접속합니다.</span>
+            <span>⚠ <b>프록시 미실행</b>{proxy?.error ? ` — ${proxy.error}` : ""}. MCP 클라이언트는 <b>업스트림({baseUrl.replace(/^https?:\/\//, "")})이 아니라 프록시 URL</b>(<code>{proxyUrl}</code>)로 접속합니다.</span>
             <button className="shrink-0 rounded-md border border-chart-3/50 px-2 py-1" disabled={restarting} onClick={restartProxy}>{restarting ? "재시작 중…" : "프록시 재시작"}</button>
           </div>
         )}
 
+        <div className="mt-3 rounded-md border p-3 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span><b>MCP API 키</b> — HTTP 접속(④)에 필요. {mcpKey ? "지금만 표시됩니다. 복사해 두세요." : proxy?.hasKey ? "발급됨 (원문은 다시 볼 수 없음)." : "아직 발급되지 않음."}</span>
+            <button className="shrink-0 rounded-md border px-2 py-1" onClick={issueKey}>{proxy?.hasKey || mcpKey ? "키 재발급" : "키 발급"}</button>
+          </div>
+          {mcpKey && (
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <code className="break-all">{mcpKey}</code>
+              <button className="shrink-0 rounded-md border px-2 py-1" onClick={() => copy("mcpkey", mcpKey)}>{copied === "mcpkey" ? "복사됨 ✓" : "복사"}</button>
+            </div>
+          )}
+        </div>
+
         <div className="mt-3">
           <Block id="manifest" title="① manifest.json" code={manifest} />
           <Block id="stdio" title="② Claude Desktop / Cursor — stdio (mcp.json). 절대경로 /ABS/PATH 교체" code={stdioConfig} />
-          <Block id="httprun" title={`③ HTTP/SSE 모드 실행 (프록시 :${portTxt})`} code={httpRun} />
+          <Block id="httprun" title="③ HTTP/SSE 모드 직접 실행 (선택 — 127.0.0.1 전용, 외부 노출은 MCP_HOST + MCP_SHARED_SECRET)" code={httpRun} />
           <Block id="httpcfg" title="④ HTTP client 설정 — Claude Desktop (mcp-remote 브리지, npx 필요)" code={httpConfig} />
           <Block id="httpcfgdirect" title="④-b HTTP client 설정 — Cursor 등 HTTP 직접 지원 클라이언트" code={httpConfigDirect} />
         </div>
 
         <p className="text-xs text-muted-foreground">
-          업스트림 API = <code>{baseUrl}</code> (manifest.baseUrl). 프록시는 별도 프로세스로 <code>:{portTxt}</code>에서 <code>/mcp</code> 제공
+          업스트림 API = <code>{baseUrl}</code> (manifest.baseUrl). 프록시는 별도 프로세스로 <code>127.0.0.1:{portTxt}</code>에서만 리슨하고, 외부 접속은 웹의 <code>/api/apidocs/:id/mcp</code>가 키 검증 후 중계
           (포트는 <b>승인 시 20000+ 빈 포트 자동 할당</b> — 중복·사용 중 제외).
           stdio: 로컬 호스트(Claude Desktop ~/Library/Application Support/Claude/claude_desktop_config.json, Cursor ~/.cursor/mcp.json).
           인증 비밀은 manifest의 <code>{"${ENV}"}</code>/<code>secretRef</code>로 주입(평문 금지).

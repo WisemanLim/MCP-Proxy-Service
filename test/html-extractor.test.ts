@@ -1,6 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { extractSpecFromHtml } from "../apps/web/lib/html-spec-extractor";
 
+// safeFetch 의 주소 검사가 실제 DNS 를 조회하지 않도록 고정 (fetch 는 각 테스트가 대체)
+vi.mock("node:dns/promises", () => ({ lookup: async () => [{ address: "93.184.216.34", family: 4 }] }));
+
 const MINIMAL_SPEC = JSON.stringify({
   openapi: "3.0.0",
   info: { title: "Test", version: "1.0.0" },

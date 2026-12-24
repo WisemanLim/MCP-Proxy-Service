@@ -40,7 +40,8 @@
 make install   # pnpm install + uv sync
 make dev       # apps/api dist 선빌드 → 전체 dev (parallel). 자동 프록시가 항상 최신 코드 사용
 make seed      # apps/web/seed/*.json(계정·문서·사용내역)을 DB에 멱등 적용 (수동 시드)
-make up        # docker compose (postgres + redis + 서비스)
+make up        # docker compose (postgres + redis, 127.0.0.1 전용)
+make up-all    # 전체 docker. 웹은 127.0.0.1:3000 (외부 노출: WEB_BIND=0.0.0.0), 호스트 API 는 host.docker.internal 로 등록
 make clean     # 전체 초기화: dev 프로세스·자동 프록시 종료 + .next·var(app.db/proxies)·dist·캐시 삭제
 ```
 
@@ -56,6 +57,8 @@ TRANSPORT=stdio SPEC_PATH=spec.json MANIFEST_PATH=manifest.json node apps/api/di
 TRANSPORT=http PORT=8080 SPEC_PATH=spec.json MANIFEST_PATH=manifest.json node apps/api/dist/main.js
 curl localhost:8080/health
 ```
+
+HTTP 모드는 기본 `127.0.0.1` 에만 바인드. 외부에 노출하려면 `MCP_HOST=0.0.0.0` 과 `MCP_SHARED_SECRET` 을 함께 설정하고(없으면 기동 거부) 클라이언트가 `Authorization: Bearer <MCP_SHARED_SECRET>` 를 보낸다.
 
 ### manifest 예시
 
@@ -87,7 +90,10 @@ SUPERVISOR는 `.env`로 첫 부팅 시 1회 자동 생성. 기반: bcrypt · otp
 - ② **개별 등록**: 개별 REST API(메서드+경로)를 하나씩 추가(Swagger식) → OpenAPI 스펙 자동 합성. 경로의 `{param}`은 path 파라미터로 자동 변환.
 - 공통: USER가 **등록·수정·삭제**(변경 시 `pending`) → ADMIN/SUPERVISOR가 **요청 확인**(URL fetch/합성 + 변환 미리보기) → 정상 **승인** / 비정상 **반려**(사유). ADMIN=같은 조직, SUPERVISOR=전체.
 - **승인 시 프록시 자동 기동**: 문서 승인 → **20000+ 빈 포트 자동 할당**(중복·OS 사용 중 제외, DB 영속화) → spec.json·manifest.json 기록 후 `apps/api/dist/main.js`를 `TRANSPORT=http`로 **자동 spawn**. 반려/수정/삭제 시 자동 중지, 웹 부팅 시 승인 문서 **재기동(reconcile, 저장 포트 재사용)**. 상태는 `GET /api/apidocs/:id/proxy`. → "Server disconnected" 수동 실행 불필요.
-- **승인 후 MCP 등록 가이드**: 문서 목록 “가이드” → 등록된 baseUrl·포트 기반 **동적 생성** + **실시간 프록시 상태**(실행 중 ✓). manifest.json · mcp.json(stdio) · HTTP 실행/설정 복사 + 스펙 다운로드. 클라이언트는 프록시 포트로 접속. Claude Desktop은 `{url}` 미지원 → **`mcp-remote` 브리지**(stdio command) 형태, Cursor 등 HTTP 직접 지원 클라이언트는 `{url}` 형태 둘 다 제공.
+- **로그인 보호**: 계정당 15분 10회 실패 시 429(프로세스 메모리). 정지·역할 변경은 발급된 토큰에도 즉시 적용.
+- **MCP 접속 인증**: `/api/apidocs/:id/mcp` 는 **문서별 MCP API 키** 필수 — `Authorization: Bearer <키>` 또는 `x-api-key`. 가이드 화면 또는 `POST /api/apidocs/:id/mcp-key`(소유자/검토자, `mcpctl mcp-key <id>`)로 발급하며 원문은 1회만 표시, 재발급 시 이전 키 무효. 소유자/검토자의 로그인 토큰도 허용.
+- **업스트림 URL 제한**: `http(s)` 만 허용, 링크로컬·클라우드 메타데이터(169.254.0.0/16 등) 차단. 사내/로컬 API 변환이 기본 용도이므로 사설 대역·localhost 는 허용.
+- **승인 후 MCP 등록 가이드**: 문서 목록 “가이드” → 등록된 baseUrl·포트 기반 **동적 생성** + **실시간 프록시 상태**(실행 중 ✓). manifest.json · mcp.json(stdio) · HTTP 실행/설정 복사 + 스펙 다운로드. 클라이언트는 웹의 `/api/apidocs/:id/mcp` 로 접속(런타임 포트는 루프백 전용). Claude Desktop은 `{url}` 미지원 → **`mcp-remote` 브리지**(stdio command) 형태, Cursor 등 HTTP 직접 지원 클라이언트는 `{url}` 형태 둘 다 제공.
 
 **엔드포인트**: `/api/auth/{register,login,me,totp/qr,totp/enable}` · `/api/orgs/{check,search}` ·
 `/api/users`(목록)·`/api/users/:id/{approve,reject}`·`PATCH /api/users/:id`(SUPERVISOR 역할·상태 / ADMIN 조직 USER 상태) ·
@@ -109,7 +115,7 @@ SUPERVISOR는 `.env`로 첫 부팅 시 1회 자동 생성. 기반: bcrypt · otp
 
 **화면**: `/login` `/register`(역할·조직) `/invite/[token]`(초대 수락) · `/(app)/{dashboard,apidocs,approvals,users,settings}`
 
-**dev 테스트 계정·데모 데이터** — 데이터는 코드가 아닌 [`apps/web/seed/`](./apps/web/seed) JSON(`accounts`·`apidocs`·`usage`). `SEED_TEST_ACCOUNTS=true`면 첫 부팅 자동 시드, 또는 `make seed`로 수동(멱등). 규칙: 약어+1234.
+**dev 테스트 계정·데모 데이터** — 데이터는 코드가 아닌 [`apps/web/seed/`](./apps/web/seed) JSON(`accounts`·`apidocs`·`usage`). `SEED_TEST_ACCOUNTS=true`면 첫 부팅 자동 시드, 또는 `make seed`로 수동(멱등). production(`next start`)에서는 자동 시드가 항상 비활성. 규칙: 약어+1234.
 `supervisor@example.com/supervisor1234`(SUPERVISOR, `.env`) · `ad@x.com/ad1234`(ADMIN, demo-org) · `us@x.com/us1234`(USER, demo-org). 모두 active. 데모 문서 `demo-bookcollection`(승인됨) + 차트용 사용내역 60건 포함. 계정·문서·분포를 바꾸려면 JSON 편집 후 `make seed`.
 
 **변환 테스트용 샘플 API**: [`api-samples/`](./api-samples) — FastAPI(`:8000/openapi.json`)·Spring Boot(`:8080/v3/api-docs`) CRUD. “스키마 링크” 모드 입력으로 변환 확인.
@@ -121,9 +127,10 @@ SUPERVISOR는 `.env`로 첫 부팅 시 1회 자동 생성. 기반: bcrypt · otp
 | 키 | 용도 | local/dev | staging | prod |
 |----|------|-----------|---------|------|
 | `TRANSPORT`·`PORT` | MCP 운송·포트 | stdio·http / 8080 | http | http |
+| `MCP_HOST`·`MCP_SHARED_SECRET` | HTTP 런타임 직접 실행 시 바인드 주소·접속 비밀 | 127.0.0.1 / 없음 | (노출 시 필수) | (노출 시 필수) |
 | `DATABASE_URL` | 프록시 메타 DB | sqlite | postgresql | (주입) |
 | `SUPERVISOR_EMAIL`·`SUPERVISOR_PASSWORD` | **기본관리자 초기 설정** (둘 다 설정 시 첫 부팅 1회 생성) | demo 값 | `__INJECT__` | (주입) |
-| `JWT_SECRET`·`JWT_EXPIRES_IN` | JWT 서명·만료 | dev 값 | `__INJECT__` | (주입) |
+| `JWT_SECRET`·`JWT_EXPIRES_IN` | JWT 서명·만료 (production 은 미설정·예시 값이면 기동 실패, dev 는 임시 키) | (선택) | `__INJECT__` | (주입) |
 | `BCRYPT_ROUNDS` | 해시 라운드 | 10 | 12 | (주입) |
 | `TOTP_ISSUER` | 인증 앱 표시명 | MCP-Proxy | MCP-Proxy | (주입) |
 | `SQLITE_PATH` | 사용자 DB 경로 | `./var/app.db` | `./var/app.db` | (주입) |

@@ -1,7 +1,7 @@
 import "server-only";
 import { getDb } from "./db";
 import { ensureSupervisor } from "./bootstrap";
-import { AuthError, verifyToken, type JwtClaims } from "./auth-server";
+import { AuthError, currentClaims, verifyToken, type JwtClaims } from "./auth-server";
 import type { Role } from "./config";
 
 /** 라우트 핸들러 공용: DB 획득(+부트스트랩) 및 Bearer 토큰 추출. */
@@ -12,15 +12,18 @@ export async function db() {
   return d;
 }
 
+/** 토큰 서명 검증 후 역할·상태·조직은 DB 현재 값을 사용 — 정지/강등이 토큰 만료 전에도 즉시 반영된다. */
 export async function requireAuth(req: Request): Promise<JwtClaims> {
   const auth = req.headers.get("authorization") ?? "";
   const m = auth.match(/^Bearer\s+(.+)$/i);
   if (!m) throw new AuthError("missing_bearer_token", 401);
+  let claims: JwtClaims;
   try {
-    return await verifyToken(m[1]);
+    claims = await verifyToken(m[1]);
   } catch {
     throw new AuthError("invalid_token", 401);
   }
+  return currentClaims(await db(), claims.sub);
 }
 
 export async function requireRole(req: Request, ...roles: Role[]): Promise<JwtClaims> {

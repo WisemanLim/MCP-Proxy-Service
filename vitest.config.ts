@@ -8,6 +8,7 @@ export default defineConfig({
       "@mcp-proxy/converter": resolve(__dirname, "packages/converter/src/index.ts"),
       "@mcp-proxy/shared": resolve(__dirname, "packages/shared/src/index.ts"),
       "@mcp-proxy/core": resolve(__dirname, "apps/api/src/core/index.ts"),
+      "@": resolve(__dirname, "apps/web"),
       "server-only": resolve(__dirname, "test/stubs/server-only.ts"),
     },
   },

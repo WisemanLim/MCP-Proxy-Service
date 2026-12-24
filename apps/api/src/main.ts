@@ -1,7 +1,6 @@
-import { createServer } from "node:http";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { loadRuntimeFromEnv } from "./config.js";
+import { assertBindAllowed, createMcpHttpServer } from "./http.js";
 import { buildMcpServer } from "./server.js";
 
 /**
@@ -10,6 +9,9 @@ import { buildMcpServer } from "./server.js";
  */
 const TRANSPORT = process.env.TRANSPORT ?? "stdio";
 const PORT = Number(process.env.PORT ?? 8080);
+// 기본은 루프백 전용. 외부 노출 시 MCP_SHARED_SECRET 필수 (클라이언트는 Authorization: Bearer 로 전달).
+const HOST = process.env.MCP_HOST || "127.0.0.1";
+const SECRET = process.env.MCP_SHARED_SECRET || undefined;
 
 async function main() {
   const runtime = await loadRuntimeFromEnv();
@@ -20,35 +22,10 @@ async function main() {
     return;
   }
 
-  // Streamable HTTP (stateless: 요청마다 새 transport, PRD §4.3 C4)
-  const httpServer = createServer(async (req, res) => {
-    if (req.url === "/health") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ status: "ok", tools: runtime.listTools().length }));
-      return;
-    }
-    if (req.url === "/mcp" && (req.method === "POST" || req.method === "GET")) {
-      const server = buildMcpServer(runtime);
-      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-      res.on("close", () => {
-        transport.close();
-        server.close();
-      });
-      await server.connect(transport);
-      let body: unknown;
-      if (req.method === "POST") {
-        const chunks: Buffer[] = [];
-        for await (const c of req) chunks.push(c as Buffer);
-        body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
-      }
-      await transport.handleRequest(req, res, body);
-      return;
-    }
-    res.writeHead(404).end();
-  });
-
-  httpServer.listen(PORT, () => {
-    console.log(`[mcp-proxy] http transport on :${PORT} (/mcp, /health)`);
+  assertBindAllowed(HOST, SECRET);
+  const httpServer = createMcpHttpServer(runtime, SECRET);
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`[mcp-proxy] http transport on ${HOST}:${PORT} (/mcp, /health)`);
   });
 }
 

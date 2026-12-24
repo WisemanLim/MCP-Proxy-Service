@@ -1,5 +1,5 @@
 import type { Manifest, SpecAuth } from "@mcp-proxy/manifest";
-import type { ToolDef } from "@mcp-proxy/converter";
+import { safeFetch, type ToolDef } from "@mcp-proxy/converter";
 import { injectAuth, type RequestParts } from "./auth-injector.js";
 import { ProxyError, mapUpstreamError } from "./errors.js";
 
@@ -81,7 +81,7 @@ export function splitControlParams(input: Record<string, unknown>): {
 export async function executeRequest(
   req: BuiltRequest,
   manifest: Manifest,
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof fetch = safeFetch,
 ): Promise<unknown> {
   const maxRetry = manifest.retry.max;
   let lastErr: unknown;

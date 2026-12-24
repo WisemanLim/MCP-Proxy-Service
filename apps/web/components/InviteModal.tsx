@@ -73,7 +73,7 @@ export default function InviteModal({ orgId, orgName, onClose }: { orgId?: strin
           {mode === "email" ? (
             <input className={input} type="email" placeholder="초대할 이메일" value={email} onChange={(e) => setEmail(e.target.value)} required />
           ) : (
-            <input className={input} placeholder="허용 이메일 도메인 (예: edentns.com)" value={domain} onChange={(e) => setDomain(e.target.value)} required />
+            <input className={input} placeholder="허용 이메일 도메인 (예: example.com)" value={domain} onChange={(e) => setDomain(e.target.value)} required />
           )}
           {error && <span className="text-xs text-destructive">{error}</span>}
           <Button disabled={loading}>{loading ? "처리 중…" : mode === "email" ? "멤버 추가 (메일 발송)" : "초대 링크 생성"}</Button>

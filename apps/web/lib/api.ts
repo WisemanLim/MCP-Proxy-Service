@@ -34,7 +34,7 @@ interface TotpInfo { otpauth: string; secret: string; qrDataUrl: string }
 interface RegisterResp { user: SessionUser; totp: TotpInfo }
 interface LoginResp { token: string; tokenType: string; user: SessionUser }
 
-export interface ProxyStatus { running: boolean; port: number; url: string; startedAt?: number; error?: string }
+export interface ProxyStatus { running: boolean; port: number; url: string; startedAt?: number; error?: string; hasKey?: boolean }
 
 export interface ApiDoc {
   id: string; name: string; sourceType: "url" | "inline" | "endpoints"; sourceRef: string | null;
@@ -92,6 +92,8 @@ export const api = {
   getOpenApi: (id: string) => call<Record<string, unknown>>(`/api/apidocs/${id}/openapi.json`),
   proxyStatus: (id: string) => call<ProxyStatus>(`/api/apidocs/${id}/proxy`),
   restartProxy: (id: string) => call<ProxyStatus>(`/api/apidocs/${id}/proxy`, { body: {} }),
+  // MCP API 키 발급/재발급 — 원문은 이 응답에서만
+  issueMcpKey: (id: string) => call<{ key: string }>(`/api/apidocs/${id}/mcp-key`, { body: {} }),
   // 사용(MCP 호출) 내역
   usage: (id: string) => call<{ items: ApiUsage[] }>(`/api/apidocs/${id}/usage`),
   // 알림
